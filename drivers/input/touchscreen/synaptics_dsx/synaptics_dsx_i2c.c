@@ -53,6 +53,12 @@ static int parse_dt(struct device *dev, struct synaptics_dsx_board_data *bdata)
 	else
 		bdata->irq_on_state = value;
 
+	retval = of_property_read_u32(np, "synaptics,irq-flags", &value);
+	if (retval < 0)
+		return retval;
+	else
+		bdata->irq_flags = value;
+
 	if (of_find_property(np, "synaptics,pwr-reg-name", NULL)) {
 		retval = of_property_read_string(np, "synaptics,pwr-reg-name", &bdata->pwr_reg_name);
 		if (retval < 0)
@@ -249,7 +255,7 @@ static int synaptics_rmi4_i2c_write(struct synaptics_rmi4_data *rmi4_data,
 {
 	int retval;
 	unsigned char retry;
-	unsigned char buf[length + 1];
+	unsigned char *buf = kzalloc(length + 1, GFP_KERNEL);
 	struct i2c_client *i2c = to_i2c_client(rmi4_data->pdev->dev.parent);
 	struct i2c_msg msg[] = {
 		{
@@ -259,6 +265,9 @@ static int synaptics_rmi4_i2c_write(struct synaptics_rmi4_data *rmi4_data,
 			.buf = buf,
 		}
 	};
+
+	if (!buf)
+		return -ENOMEM;
 
 	mutex_lock(&rmi4_data->rmi4_io_ctrl_mutex);
 
@@ -297,6 +306,8 @@ static int synaptics_rmi4_i2c_write(struct synaptics_rmi4_data *rmi4_data,
 
 exit:
 	mutex_unlock(&rmi4_data->rmi4_io_ctrl_mutex);
+
+	kfree(buf);
 
 	return retval;
 }
@@ -391,8 +402,6 @@ static int synaptics_rmi4_i2c_probe(struct i2c_client *client,
 				"%s: Failed to register platform device\n",
 				__func__);
 		return -ENODEV;
-	} else {
-		dev_err(&client->dev,"%s: sucess to register platform device\n",__func__);
 	}
 
 #ifdef CONFIG_PM_RUNTIME
@@ -443,7 +452,7 @@ MODULE_DEVICE_TABLE(i2c, synaptics_rmi4_id_table);
 #ifdef CONFIG_OF
 static struct of_device_id synaptics_rmi4_of_match_table[] = {
 	{
-		.compatible = "mediatek,cap_touch_synaptics",
+		.compatible = "synaptics,dsx",
 	},
 	{},
 };
