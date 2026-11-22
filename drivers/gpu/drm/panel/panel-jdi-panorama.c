@@ -93,55 +93,54 @@ static void lcm_panel_init(struct lcm *ctx)
 
 	if (ctx->touch_reg) {
 		regulator_enable(ctx->touch_reg);
-		mdelay(60);
+		msleep(60);
 	}
 
 	if (ctx->v18_reg) {
 		regulator_enable(ctx->v18_reg);
-		mdelay(60);
+		msleep(60);
 	}
 
 	if (ctx->v28_reg) {
 		regulator_enable(ctx->v28_reg);
-		mdelay(60);
+		msleep(60);
 	}
 
 	gpiod_set_value(ctx->reset_gpio, 1);
-	mdelay(60);
+	msleep(60);
 	gpiod_set_value(ctx->reset_gpio, 0);
-	mdelay(200);
+	msleep(200);
 	gpiod_set_value(ctx->reset_gpio, 1);
-	mdelay(60);
+	msleep(60);
 
 	lcm_dcs_write_seq_static(ctx, MIPI_DCS_WRITE_CONTROL_DISPLAY, 0x2c); // set control display
-	mdelay(10);
+	usleep_range(10000, 11000);
 	mipi_dsi_dcs_set_column_address(dsi, 0, FRAME_WIDTH - 1); // set column address: 0 - 1440
-	mdelay(10);
+	usleep_range(10000, 11000);
 	mipi_dsi_dcs_set_page_address(dsi, 0, FRAME_HEIGHT - 1); // set page address: 0 - 1440
-	mdelay(10);
+	usleep_range(10000, 11000);
 	lcm_dcs_write_seq_static(ctx, MIPI_DCS_SET_ADDRESS_MODE, 0x00); // set address mode
-	mdelay(10);
+	usleep_range(10000, 11000);
 	mipi_dsi_dcs_set_pixel_format(dsi, (MIPI_DCS_PIXEL_FMT_24BIT << 4) | MIPI_DCS_PIXEL_FMT_24BIT); // set pixel format
-	mdelay(10);
+	usleep_range(10000, 11000);
 	lcm_dcs_write_seq_static(ctx, MIPI_DCS_SET_DISPLAY_BRIGHTNESS, 0x80); // set display brightness
-	mdelay(10);
+	usleep_range(10000, 11000);
 	lcm_dcs_write_seq_static(ctx, MIPI_DCS_WRITE_POWER_SAVE, 0x00); // set power save
-	mdelay(10);
+	usleep_range(10000, 11000);
 	lcm_dcs_write_seq_static(ctx, MIPI_DCS_SET_CABC_MIN_BRIGHTNESS, 0x00); // set CABC min brightness
-	mdelay(10);
+	usleep_range(10000, 11000);
 	mipi_dsi_dcs_set_tear_on(dsi, MIPI_DSI_DCS_TEAR_MODE_VBLANK);
-	mdelay(10);
+	usleep_range(10000, 11000);
 	mipi_dsi_dcs_exit_sleep_mode(dsi); // exit sleep mode
-	mdelay(125);
+	msleep(125);
 	mipi_dsi_dcs_set_display_on(dsi); // set display on
-	mdelay(10);
+	usleep_range(10000, 11000);
 }
 
 static int lcm_disable(struct drm_panel *panel)
 {
 	struct lcm *ctx = panel_to_lcm(panel);
 
-	dev_info(ctx->dev, "%s\n", __func__);
 	if (!ctx->enabled)
 		return 0;
 
@@ -159,17 +158,31 @@ static int lcm_unprepare(struct drm_panel *panel)
 {
 	struct lcm *ctx = panel_to_lcm(panel);
 	struct mipi_dsi_device *dsi = to_mipi_dsi_device(ctx->dev);
+	int ret;
 
 	if (!ctx->prepared)
 		return 0;
 
-	dev_info(ctx->dev, "%s\n", __func__);
-	mipi_dsi_dcs_set_tear_off(dsi);
-	mdelay(10);
-	mipi_dsi_dcs_set_display_off(dsi);
-	mdelay(10);
-	mipi_dsi_dcs_enter_sleep_mode(dsi);
-	mdelay(150);
+	ret = mipi_dsi_dcs_set_tear_off(dsi);
+	if (ret) {
+		dev_err(ctx->dev, "failed to turn tear off (%d)\n", ret);
+		return ret;
+	}
+	usleep_range(10000, 11000);
+
+	ret = mipi_dsi_dcs_set_display_off(dsi);
+	if (ret) {
+		dev_err(ctx->dev, "failed to turn display off (%d)\n", ret);
+		return ret;
+	}
+	usleep_range(10000, 11000);
+
+	ret = mipi_dsi_dcs_enter_sleep_mode(dsi);
+	if (ret) {
+		dev_err(ctx->dev, "failed to enter sleep mode (%d)\n", ret);
+		return ret;
+	}
+	msleep(150);
 
 	gpiod_set_value(ctx->reset_gpio, 0);
 
@@ -193,7 +206,6 @@ static int lcm_prepare(struct drm_panel *panel)
 	struct lcm *ctx = panel_to_lcm(panel);
 	int ret;
 
-	dev_info(ctx->dev, "%s\n", __func__);
 	if (ctx->prepared)
 		return 0;
 
@@ -216,7 +228,6 @@ static int lcm_enable(struct drm_panel *panel)
 {
 	struct lcm *ctx = panel_to_lcm(panel);
 
-	dev_info(ctx->dev, "%s\n", __func__);
 	if (ctx->enabled)
 		return 0;
 
@@ -335,8 +346,6 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	int ret;
 	struct device_node *dsi_node, *remote_node = NULL, *endpoint = NULL;
 
-	dev_info(dev, "%s+\n", __func__);
-
 	dsi_node = of_get_parent(dev->of_node);
 	if (dsi_node) {
 		endpoint = of_graph_get_next_endpoint(dsi_node, NULL);
@@ -432,8 +441,6 @@ static int lcm_probe(struct mipi_dsi_device *dsi)
 	if (ret < 0)
 		return ret;
 #endif
-	
-	dev_info(dev, "%s-\n", __func__);
 
 	return ret;
 }
@@ -462,7 +469,7 @@ static const struct of_device_id lcm_of_match[] = {
 
 MODULE_DEVICE_TABLE(of, lcm_of_match);
 
-static struct mipi_dsi_driver q30_lcm_driver = {
+static struct mipi_dsi_driver lcm_driver = {
 	.probe = lcm_probe,
 	.remove = lcm_remove,
 	.driver = {
@@ -472,8 +479,8 @@ static struct mipi_dsi_driver q30_lcm_driver = {
 	},
 };
 
-module_mipi_dsi_driver(q30_lcm_driver);
+module_mipi_dsi_driver(lcm_driver);
 
-MODULE_AUTHOR("Tai-Hua Tseng <tai-hua.tseng@mediatek.com>");
-MODULE_DESCRIPTION("hodafonehw_panel_general vdo Panel Driver");
+MODULE_AUTHOR("");
+MODULE_DESCRIPTION("JDI Panorama Panel Driver");
 MODULE_LICENSE("GPL v2");
