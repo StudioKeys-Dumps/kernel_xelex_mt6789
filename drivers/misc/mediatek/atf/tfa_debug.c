@@ -101,14 +101,14 @@ struct tfa_debug_info {
 	struct proc_dir_entry *proc_dir;
 	phys_addr_t debug_buf_paddr;
 	phys_addr_t total_size;
-	void __iomem *vaddr;
+	void *vaddr;
 	/* Debug buffer entry */
 	struct tfa_debug_entry_info runtime;
 	atomic_t release_log;
 };
 
 struct tfa_debug_instance {
-	void __iomem *vaddr;
+	void *vaddr;
 	phys_addr_t debug_buf_size;
 	size_t read_offset;
 	struct debug_buf_hdr *debug_buf_hdr_p;
@@ -416,10 +416,10 @@ static int lookup_reserved_memory(void)
 		return -EINVAL;
 	}
 	/* remap reserved memory as cacheale */
-	info.vaddr = ioremap(info.debug_buf_paddr, info.total_size);
-	if (IS_ERR(info.vaddr)) {
-		pr_notice("Fail to remap debug buf vaddr:%ld\n",
-			PTR_ERR(info.vaddr));
+	info.vaddr = memremap(info.debug_buf_paddr, info.total_size,
+			      MEMREMAP_WB);
+	if (!info.vaddr) {
+		pr_notice("Fail to remap debug buf\n");
 		return -ENOMEM;
 	}
 	pr_info("debug buf vaddr:0x%llx\n", (uint64_t)info.vaddr);
@@ -567,7 +567,7 @@ static int tfa_debug_remove(struct platform_device *pdev)
 	remove_proc_entry(DEBUG_BUF_TOTAL_RAW_PROC_NAME,
 		info.proc_dir);
 	remove_proc_entry(DEBUG_BUF_PROC_FOLDER_NAME, NULL);
-	iounmap(info.vaddr);
+	memunmap(info.vaddr);
 	return 0;
 }
 
