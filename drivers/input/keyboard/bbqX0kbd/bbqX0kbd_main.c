@@ -448,40 +448,66 @@ static void bbqX0kbd_report_trackpad_scroll(struct bbqX0kbd_data *bbqX0kbd_data)
 	input_sync(trackpad_dev);
 }
 
+static int bbqX0kbd_trackpad_dpad_delta(int8_t delta)
+{
+	if (abs(delta) >= BBQ20KBD_TRACKPAD_DPAD_FAST_DELTA)
+		return delta * BBQ20KBD_TRACKPAD_DPAD_FAST_GAIN;
+
+	return delta;
+}
+
+static void bbqX0kbd_report_trackpad_dpad(struct bbqX0kbd_data *bbqX0kbd_data)
+{
+	struct input_dev *trackpad_dev = bbqX0kbd_data->trackpad_dev;
+	unsigned short keycode;
+	int *major, *minor;
+	int steps;
+
+	bbqX0kbd_data->relX_offset += bbqX0kbd_trackpad_dpad_delta(bbqX0kbd_data->rel_x);
+	bbqX0kbd_data->relY_offset += bbqX0kbd_trackpad_dpad_delta(bbqX0kbd_data->rel_y);
+
+	if (abs(bbqX0kbd_data->relY_offset) >= abs(bbqX0kbd_data->relX_offset)) {
+		major = &bbqX0kbd_data->relY_offset;
+		minor = &bbqX0kbd_data->relX_offset;
+		keycode = *major > 0 ? KEY_DOWN : KEY_UP;
+	} else {
+		major = &bbqX0kbd_data->relX_offset;
+		minor = &bbqX0kbd_data->relY_offset;
+		keycode = *major > 0 ? KEY_RIGHT : KEY_LEFT;
+	}
+
+	steps = abs(*major) / BBQ20KBD_TRACKPAD_KEYS_OFFSET;
+	if (!steps)
+		return;
+
+	*major %= BBQ20KBD_TRACKPAD_KEYS_OFFSET;
+	*minor = 0;
+
+	for (steps = min(steps, BBQ20KBD_TRACKPAD_DPAD_MAX_STEPS); steps > 0; steps--) {
+		input_report_key(trackpad_dev, keycode, 1);
+		input_sync(trackpad_dev);
+		input_report_key(trackpad_dev, keycode, 0);
+		input_sync(trackpad_dev);
+	}
+}
+
 static void bbqX0kbd_report_trackpad_motion(struct bbqX0kbd_data *bbqX0kbd_data)
 {
 	struct input_dev *trackpad_dev = bbqX0kbd_data->trackpad_dev;
-	unsigned short touch_keycode = 0;
 
-	if (bbqX0kbd_data->trackpad_mode == TRACKPAD_MODE_CURSOR) {
+	switch (READ_ONCE(bbqX0kbd_data->trackpad_mode)) {
+	case TRACKPAD_MODE_CURSOR:
 		input_report_rel(trackpad_dev, REL_X, bbqX0kbd_data->rel_x);
 		input_report_rel(trackpad_dev, REL_Y, bbqX0kbd_data->rel_y);
 		input_sync(trackpad_dev);
-		return;
-	}
-
-	if (bbqX0kbd_data->trackpad_mode == TRACKPAD_MODE_SCROLL) {
+		break;
+	case TRACKPAD_MODE_DPAD:
+		bbqX0kbd_report_trackpad_dpad(bbqX0kbd_data);
+		break;
+	case TRACKPAD_MODE_SCROLL:
 		bbqX0kbd_report_trackpad_scroll(bbqX0kbd_data);
-		return;
+		break;
 	}
-
-	bbqX0kbd_data->relX_offset += bbqX0kbd_data->rel_x;
-	bbqX0kbd_data->relY_offset += bbqX0kbd_data->rel_y;
-
-	if (abs(bbqX0kbd_data->relY_offset) > BBQ20KBD_TRACKPAD_KEYS_OFFSET)
-		touch_keycode = bbqX0kbd_data->relY_offset > 0 ? KEY_DOWN : KEY_UP;
-
-	if (abs(bbqX0kbd_data->relX_offset) > BBQ20KBD_TRACKPAD_KEYS_OFFSET)
-		touch_keycode = bbqX0kbd_data->relX_offset > 0 ? KEY_RIGHT : KEY_LEFT;
-
-	if (!touch_keycode)
-		return;
-
-	input_report_key(trackpad_dev, touch_keycode, 1);
-	input_report_key(trackpad_dev, touch_keycode, 0);
-	input_sync(trackpad_dev);
-	bbqX0kbd_data->relX_offset = 0;
-	bbqX0kbd_data->relY_offset = 0;
 }
 #endif
 
