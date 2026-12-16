@@ -115,8 +115,13 @@
 #define F12_DATA_15_WORKAROUND
 #define NO_0D_WHILE_2D
 
-#define F12_SWIPE_WAKEUP	(1 << 0)
-#define F12_DOUBLE_TAP_WAKEUP	(1 << 1)
+#define F12_DOUBLE_TAP_WAKEUP	(1 << 0)
+#define F12_SWIPE_WAKEUP	(1 << 1)
+
+#define F12_CONTINUOUS_MODE	0x00
+#define F12_WAKEUP_GESTURE_MODE	0x02
+#define F12_UDG_DETECT		0x0f
+#define F12_GESTURE_DETECTION_LEN	5
 
 #define SYNAPTICS_SWIPE_BUFFER_EVENT_COUNT             (20)
 #define SYNAPTICS_SWIPE_BUFFER_EVENT_SIZE               (4)
@@ -383,6 +388,8 @@ struct synaptics_rmi4_data {
 	bool stay_awake;
 	bool f11_wakeup_gesture;
 	bool f12_wakeup_gesture;
+	bool wakeup_gesture_en;
+	bool enable_wakeup_gesture;
 	bool current_status[MAX_NUMBER_OF_BUTTONS];
 #ifdef NO_0D_WHILE_2D
 	bool before_2d_status[MAX_NUMBER_OF_BUTTONS];

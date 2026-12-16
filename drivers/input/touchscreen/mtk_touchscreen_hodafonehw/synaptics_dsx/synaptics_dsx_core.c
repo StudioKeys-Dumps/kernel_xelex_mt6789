@@ -55,6 +55,7 @@ ctp {
 #include <linux/reboot.h>
 #include <linux/regulator/consumer.h>
 #include <linux/ktime.h>
+#include <linux/pm_wakeup.h>
 #include "synaptics_dsx_core.h"
 #include <linux/input/mt.h>
 
@@ -174,6 +175,14 @@ static ssize_t synaptics_rmi4_f01_flashprog_show(struct device *dev,
 
 static ssize_t synaptics_rmi4_suspend_store(struct device *dev,
 		struct device_attribute *attr, const char *buf, size_t count);
+
+static ssize_t synaptics_rmi4_wake_gesture_show(struct device *dev,
+		struct device_attribute *attr, char *buf);
+
+static ssize_t synaptics_rmi4_wake_gesture_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count);
+
+#define WAKEUP_GESTURE_HOLD_MS 500
 
 /*
  * One Euro Filter Implementation
@@ -688,6 +697,10 @@ static struct device_attribute attrs[] = {
 			synaptics_rmi4_suspend_store),
 };
 
+static DEVICE_ATTR(wake_gesture, 0644,
+		synaptics_rmi4_wake_gesture_show,
+		synaptics_rmi4_wake_gesture_store);
+
 static void enable_modem_power(int enable)
 {
         struct regulator* set_ldo = NULL;
@@ -779,6 +792,29 @@ static ssize_t synaptics_rmi4_suspend_store(struct device *dev,
 		synaptics_rmi4_resume(dev);
 	else
 		return -EINVAL;
+
+	return count;
+}
+
+static ssize_t synaptics_rmi4_wake_gesture_show(struct device *dev,
+		struct device_attribute *attr, char *buf)
+{
+	struct synaptics_rmi4_data *rmi4_data = dev_get_drvdata(dev);
+
+	return snprintf(buf, PAGE_SIZE, "%u\n",
+			rmi4_data->wakeup_gesture_en);
+}
+
+static ssize_t synaptics_rmi4_wake_gesture_store(struct device *dev,
+		struct device_attribute *attr, const char *buf, size_t count)
+{
+	bool input;
+	struct synaptics_rmi4_data *rmi4_data = dev_get_drvdata(dev);
+
+	if (kstrtobool(buf, &input))
+		return -EINVAL;
+
+	rmi4_data->wakeup_gesture_en = input;
 
 	return count;
 }
@@ -976,11 +1012,31 @@ static int synaptics_rmi4_f12_abs_report(struct synaptics_rmi4_data *rmi4_data,
 	unsigned long stale_slots;
 	struct synaptics_rmi4_f12_extra_data *extra_data;
 	struct synaptics_rmi4_f12_finger_data *data;
+	unsigned char gesture_detection[F12_GESTURE_DETECTION_LEN];
 
 	fingers_to_process = fhandler->num_of_data_points;
 	data_addr = fhandler->full_addr.data_base;
 	extra_data = (struct synaptics_rmi4_f12_extra_data *)fhandler->extra;
 	size_of_2d_data = sizeof(struct synaptics_rmi4_f12_finger_data);
+
+	if (rmi4_data->suspend && rmi4_data->enable_wakeup_gesture) {
+		retval = synaptics_rmi4_reg_read(rmi4_data,
+				data_addr + extra_data->data4_offset,
+				gesture_detection,
+				sizeof(gesture_detection));
+		if (retval < 0)
+			return retval;
+
+		if (gesture_detection[0] &&
+				gesture_detection[0] != F12_UDG_DETECT) {
+			input_report_key(rmi4_data->input_dev, KEY_WAKEUP, 1);
+			input_sync(rmi4_data->input_dev);
+			input_report_key(rmi4_data->input_dev, KEY_WAKEUP, 0);
+			input_sync(rmi4_data->input_dev);
+		}
+
+		return 0;
+	}
 
 	/* Determine the total number of fingers to process */
 	if (extra_data->data15_size) {
@@ -1345,6 +1401,10 @@ static void synaptics_rmi4_diable_irq_nosync(
 static irqreturn_t synaptics_rmi4_irq(int irq, void *data)
 {
 	struct synaptics_rmi4_data *rmi4_data = data;
+
+	if (rmi4_data->suspend && rmi4_data->enable_wakeup_gesture)
+		pm_wakeup_event(&rmi4_data->pdev->dev,
+				WAKEUP_GESTURE_HOLD_MS);
 
 	synaptics_rmi4_diable_irq_nosync(irq, rmi4_data, true);
 	queue_work(rmi4_data->workqueue, &rmi4_data->irq_work);
@@ -2502,6 +2562,8 @@ static int synaptics_rmi4_set_input_dev(struct synaptics_rmi4_data *rmi4_data)
 	set_bit(EV_ABS, rmi4_data->input_dev->evbit);
 	set_bit(BTN_TOUCH, rmi4_data->input_dev->keybit);
 	set_bit(BTN_TOOL_FINGER, rmi4_data->input_dev->keybit);
+	if (rmi4_data->f12_wakeup_gesture)
+		input_set_capability(rmi4_data->input_dev, EV_KEY, KEY_WAKEUP);
 	if (bdata->touchpad)
 		set_bit(INPUT_PROP_POINTER, rmi4_data->input_dev->propbit);
 	else
@@ -3081,6 +3143,19 @@ static int synaptics_rmi4_probe(struct platform_device *pdev)
 		}
 	}
 
+	if (rmi4_data->f12_wakeup_gesture) {
+		device_init_wakeup(&pdev->dev, true);
+		retval = device_create_file(&pdev->dev,
+				&dev_attr_wake_gesture);
+		if (retval < 0) {
+			dev_err(&pdev->dev,
+					"%s: Failed to create wake_gesture\n",
+					__func__);
+			device_init_wakeup(&pdev->dev, false);
+			goto err_sysfs;
+		}
+	}
+
 	rmi4_data->exp_data.workqueue = create_singlethread_workqueue("dsx_exp_workqueue");
 	INIT_DELAYED_WORK(&rmi4_data->exp_data.work, synaptics_rmi4_exp_fn_work);
 	rmi4_data->exp_data.rmi4_data = rmi4_data;
@@ -3156,6 +3231,11 @@ static int synaptics_rmi4_remove(struct platform_device *pdev)
 	for (attr_count = 0; attr_count < ARRAY_SIZE(attrs); attr_count++) {
 		sysfs_remove_file(&rmi4_data->input_dev->dev.kobj,
 				&attrs[attr_count].attr);
+	}
+
+	if (rmi4_data->f12_wakeup_gesture) {
+		device_remove_file(&pdev->dev, &dev_attr_wake_gesture);
+		device_init_wakeup(&pdev->dev, false);
 	}
 
 	synaptics_rmi4_irq_enable(rmi4_data, false, false);
@@ -3261,6 +3341,66 @@ static int synaptics_rmi4_sensor_wake(struct synaptics_rmi4_data *rmi4_data)
 	return 0;
 }
 
+static void synaptics_rmi4_wakeup_gesture(struct synaptics_rmi4_data *rmi4_data,
+		bool enable)
+{
+	int retval;
+	unsigned char reporting_control[3];
+	unsigned char gesture_enable = F12_DOUBLE_TAP_WAKEUP;
+	struct synaptics_rmi4_f12_extra_data *extra_data;
+	struct synaptics_rmi4_fn *fhandler;
+	struct synaptics_rmi4_device_info *rmi = &rmi4_data->rmi4_mod_info;
+	bool found = false;
+
+	list_for_each_entry(fhandler, &rmi->support_fn_list, link) {
+		if (fhandler->fn_number == SYNAPTICS_RMI4_F12) {
+			found = true;
+			break;
+		}
+	}
+	if (!found)
+		return;
+
+	extra_data = (struct synaptics_rmi4_f12_extra_data *)fhandler->extra;
+
+	if (enable) {
+		retval = synaptics_rmi4_reg_write(rmi4_data,
+				fhandler->full_addr.ctrl_base +
+				extra_data->ctrl27_offset,
+				&gesture_enable,
+				sizeof(gesture_enable));
+		if (retval < 0) {
+			dev_err(rmi4_data->pdev->dev.parent,
+					"%s: Failed to enable double tap\n",
+					__func__);
+			return;
+		}
+	}
+
+	retval = synaptics_rmi4_reg_read(rmi4_data,
+			fhandler->full_addr.ctrl_base + extra_data->ctrl20_offset,
+			reporting_control,
+			sizeof(reporting_control));
+	if (retval < 0) {
+		dev_err(rmi4_data->pdev->dev.parent,
+				"%s: Failed to read reporting mode\n",
+				__func__);
+		return;
+	}
+
+	reporting_control[2] = enable ? F12_WAKEUP_GESTURE_MODE :
+			F12_CONTINUOUS_MODE;
+
+	retval = synaptics_rmi4_reg_write(rmi4_data,
+			fhandler->full_addr.ctrl_base + extra_data->ctrl20_offset,
+			reporting_control,
+			sizeof(reporting_control));
+	if (retval < 0)
+		dev_err(rmi4_data->pdev->dev.parent,
+				"%s: Failed to change reporting mode\n",
+				__func__);
+}
+
 static int synaptics_rmi4_suspend(struct device *dev)
 {
 	struct synaptics_rmi4_exp_fhandler *exp_fhandler;
@@ -3274,11 +3414,17 @@ static int synaptics_rmi4_suspend(struct device *dev)
 	if (rmi4_data->stay_awake)
 		goto exit;
 
-	if (!rmi4_data->suspend) {
+	rmi4_data->enable_wakeup_gesture = rmi4_data->f12_wakeup_gesture &&
+			rmi4_data->wakeup_gesture_en;
+
+	if (rmi4_data->enable_wakeup_gesture) {
+		synaptics_rmi4_wakeup_gesture(rmi4_data, true);
+		enable_irq_wake(rmi4_data->irq);
+	} else {
 		synaptics_rmi4_irq_enable(rmi4_data, false, false);
 		synaptics_rmi4_sensor_sleep(rmi4_data);
-		synaptics_rmi4_free_fingers(rmi4_data);
 	}
+	synaptics_rmi4_free_fingers(rmi4_data);
 
 	mutex_lock(&rmi4_data->exp_data.mutex);
 	if (!list_empty(&rmi4_data->exp_data.list)) {
@@ -3288,7 +3434,7 @@ static int synaptics_rmi4_suspend(struct device *dev)
 	}
 	mutex_unlock(&rmi4_data->exp_data.mutex);
 
-	if (rmi4_data->pwr_reg)
+	if (rmi4_data->pwr_reg && !rmi4_data->enable_wakeup_gesture)
 		regulator_disable(rmi4_data->pwr_reg);
 
 	rmi4_data->suspend = true;
@@ -3314,6 +3460,13 @@ static int synaptics_rmi4_resume(struct device *dev)
 	if (rmi4_data->stay_awake)
 		goto exit;
 
+	if (rmi4_data->enable_wakeup_gesture) {
+		disable_irq_wake(rmi4_data->irq);
+		synaptics_rmi4_wakeup_gesture(rmi4_data, false);
+		rmi4_data->enable_wakeup_gesture = false;
+		goto resume_exp;
+	}
+
 	if (rmi4_data->pwr_reg) {
 		retval = regulator_enable(rmi4_data->pwr_reg);
 		if (retval < 0) {
@@ -3331,6 +3484,7 @@ static int synaptics_rmi4_resume(struct device *dev)
 	synaptics_rmi4_sensor_wake(rmi4_data);
 	synaptics_rmi4_irq_enable(rmi4_data, true, false);
 
+resume_exp:
 	mutex_lock(&rmi4_data->exp_data.mutex);
 	if (!list_empty(&rmi4_data->exp_data.list)) {
 		list_for_each_entry(exp_fhandler, &rmi4_data->exp_data.list, link)
