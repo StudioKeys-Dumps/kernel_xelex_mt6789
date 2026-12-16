@@ -67,10 +67,8 @@ static ssize_t q20_switch_key_mouse_debug_write(struct file *filp, const char  *
     BBQX0KBD_KEYBOARD_LOG("HodafoneLog q20_switch_key_mouse_debug_write writebuf=%s",writebuf);
    	if(writebuf[0] == '0'){
 		g_bbqX0kbd_data->q20_spec_switch_key_mouse = 0;
-		g_bbqX0kbd_data->keycode[0x05] = BTN_LEFT;
 	}else if(writebuf[0] == '1'){
 		g_bbqX0kbd_data->q20_spec_switch_key_mouse = 1;
-		g_bbqX0kbd_data->keycode[0x05] = KEY_ENTER;
 	} 
 	return len;
 }
@@ -443,6 +441,62 @@ static int bbqX0kbd_queue_work(struct bbqX0kbd_data *bbqX0kbd_data)
 
 
 #if (BBQX0KBD_INT == BBQX0KBD_USE_INT)
+#if (BBQX0KBD_TYPE == BBQ20KBD_PMOD)
+static void bbqX0kbd_report_trackpad_click(struct bbqX0kbd_data *bbqX0kbd_data, bool pressed)
+{
+	struct input_dev *trackpad_dev = bbqX0kbd_data->trackpad_dev;
+
+	if (pressed) {
+		if (bbqX0kbd_data->q20_spec_switch_key_mouse == 1)
+			bbqX0kbd_data->trackpad_click_code = KEY_ENTER;
+		else if (bbqX0kbd_data->modifier_keys_status & LEFT_ALT_BIT)
+			bbqX0kbd_data->trackpad_click_code = BTN_RIGHT;
+		else
+			bbqX0kbd_data->trackpad_click_code = BTN_LEFT;
+	}
+
+	if (!bbqX0kbd_data->trackpad_click_code)
+		return;
+
+	input_report_key(trackpad_dev, bbqX0kbd_data->trackpad_click_code, pressed);
+	input_sync(trackpad_dev);
+
+	if (!pressed)
+		bbqX0kbd_data->trackpad_click_code = 0;
+}
+
+static void bbqX0kbd_report_trackpad_motion(struct bbqX0kbd_data *bbqX0kbd_data)
+{
+	struct input_dev *trackpad_dev = bbqX0kbd_data->trackpad_dev;
+	unsigned short touch_keycode = 0;
+
+	if (bbqX0kbd_data->q20_spec_switch_key_mouse == 0) {
+		input_report_rel(trackpad_dev, REL_X, bbqX0kbd_data->rel_x);
+		input_report_rel(trackpad_dev, REL_Y, bbqX0kbd_data->rel_y);
+		input_sync(trackpad_dev);
+		return;
+	}
+
+	bbqX0kbd_data->relX_offset += bbqX0kbd_data->rel_x;
+	bbqX0kbd_data->relY_offset += bbqX0kbd_data->rel_y;
+
+	if (abs(bbqX0kbd_data->relY_offset) > BBQ20KBD_TRACKPAD_KEYS_OFFSET)
+		touch_keycode = bbqX0kbd_data->relY_offset > 0 ? KEY_DOWN : KEY_UP;
+
+	if (abs(bbqX0kbd_data->relX_offset) > BBQ20KBD_TRACKPAD_KEYS_OFFSET)
+		touch_keycode = bbqX0kbd_data->relX_offset > 0 ? KEY_RIGHT : KEY_LEFT;
+
+	if (!touch_keycode)
+		return;
+
+	input_report_key(trackpad_dev, touch_keycode, 1);
+	input_report_key(trackpad_dev, touch_keycode, 0);
+	input_sync(trackpad_dev);
+	bbqX0kbd_data->relX_offset = 0;
+	bbqX0kbd_data->relY_offset = 0;
+}
+#endif
+
 static void bbqX0kbd_read_fifo(struct bbqX0kbd_data *bbqX0kbd_data)
 {
 	struct i2c_client *i2c_client = bbqX0kbd_data->i2c_client;
@@ -483,11 +537,6 @@ static void bbqX0kbd_work_fnc(struct work_struct *work_struct_ptr)
 	struct i2c_client *i2c_client;
 	unsigned short keycode;
 
-#if (BBQX0KBD_TYPE == BBQ20KBD_PMOD)
-	int8_t registerX, registerY;
-	unsigned short touch_keycode = 0;
-#endif
-
 	uint8_t pos = 0;
 	uint8_t reportKey = 2;
 	uint8_t registerValue = 0x00;
@@ -498,6 +547,15 @@ static void bbqX0kbd_work_fnc(struct work_struct *work_struct_ptr)
 	i2c_client = bbqX0kbd_data->i2c_client;
 
 	while (bbqX0kbd_data->fifoCount > 0) {
+#if (BBQX0KBD_TYPE == BBQ20KBD_PMOD)
+		if (bbqX0kbd_data->fifoData[pos][1] == BBQ20KBD_TRACKPAD_CLICK_SCANCODE) {
+			if (bbqX0kbd_data->fifoData[pos][0] == KEY_PRESSED_STATE || bbqX0kbd_data->fifoData[pos][0] == KEY_RELEASED_STATE)
+				bbqX0kbd_report_trackpad_click(bbqX0kbd_data, bbqX0kbd_data->fifoData[pos][0] == KEY_PRESSED_STATE);
+			++pos;
+			--bbqX0kbd_data->fifoCount;
+			continue;
+		}
+#endif
 		if (bbqX0kbd_data->fifoData[pos][0] == KEY_PRESSED_STATE || bbqX0kbd_data->fifoData[pos][0] == KEY_RELEASED_STATE) {
 			input_event(input_dev, EV_MSC, MSC_SCAN, bbqX0kbd_data->fifoData[pos][1]);
 
@@ -528,10 +586,6 @@ static void bbqX0kbd_work_fnc(struct work_struct *work_struct_ptr)
 					keycode = bbqX0kbd_get_num_lock_keycode(keycode);
 				else if (bbqX0kbd_data->modifier_keys_status & RIGHT_ALT_BIT)
 					keycode = bbqX0kbd_get_altgr_keycode(keycode);
-#if (BBQX0KBD_TYPE == BBQ20KBD_PMOD)
-				else if (bbqX0kbd_data->modifier_keys_status & LEFT_ALT_BIT && bbqX0kbd_data->fifoData[pos][1] == 0x05 && (bbqX0kbd_data->q20_spec_switch_key_mouse == 0))
-					keycode = BTN_RIGHT;
-#endif
 				if (bbqX0kbd_data->modifier_keys_status & RIGHT_ALT_BIT && bbqX0kbd_data->fifoData[pos][0] == KEY_PRESSED_STATE)
 					bbqX0kbd_set_brightness(bbqX0kbd_data, keycode, &reportKey);
 #if (DEBUG_LEVEL & DEBUG_LEVEL_LD)
@@ -546,49 +600,9 @@ static void bbqX0kbd_work_fnc(struct work_struct *work_struct_ptr)
 		--bbqX0kbd_data->fifoCount;
 	}
 
-#if (BBQX0KBD_TYPE ==  BBQ20KBD_PMOD)
+#if (BBQX0KBD_TYPE == BBQ20KBD_PMOD)
 	if (bbqX0kbd_data->touchInt) {
-#if (DEBUG_LEVEL & DEBUG_LEVEL_LD)
-		BBQX0KBD_KEYBOARD_LOG("%s X Reg: %d Y Reg: %d.\n", __func__, bbqX0kbd_data->rel_x, bbqX0kbd_data->rel_y);
-#endif
-		registerX = bbqX0kbd_data->rel_x;
-		registerY = bbqX0kbd_data->rel_y;
-		if (bbqX0kbd_data->q20_spec_switch_key_mouse == 0) {
-			input_report_rel(input_dev, REL_X, (int8_t)registerX);
-			input_report_rel(input_dev, REL_Y, (int8_t)registerY);
-		} else if (bbqX0kbd_data->q20_spec_switch_key_mouse == 1){
-			bbqX0kbd_data->relX_offset += registerX;
-			bbqX0kbd_data->relY_offset += registerY;
-	
-			BBQX0KBD_KEYBOARD_LOG("%s:relX_offset= %d; relY_offset= %d\n",__func__,bbqX0kbd_data->relX_offset,bbqX0kbd_data->relY_offset);
-			// 判断滑动方向
-			if (abs(bbqX0kbd_data->relY_offset) > BBQ20KBD_TRACKPAD_KEYS_OFFSET) {// 垂直滑动
-				BBQX0KBD_KEYBOARD_LOG("------>registerY = %d\n",bbqX0kbd_data->relY_offset);
-				if (bbqX0kbd_data->relY_offset > 0) {
-					touch_keycode = KEY_DOWN; //0x6c
-				} else {
-					touch_keycode = KEY_UP;  //0x67
-				}
-			}
-			
-			if(abs(bbqX0kbd_data->relX_offset) > BBQ20KBD_TRACKPAD_KEYS_OFFSET) {// 水平滑动
-				BBQX0KBD_KEYBOARD_LOG("------>registerX = %d\n",bbqX0kbd_data->relX_offset);
-				if (bbqX0kbd_data->relX_offset > 0) {
-					touch_keycode = KEY_RIGHT;  //0x6a
-				} else {
-					touch_keycode = KEY_LEFT; //0x69
-				}
-			}
-			
-			if(touch_keycode > 0) {
-				BBQX0KBD_KEYBOARD_LOG("------>key code = %x\n",touch_keycode);
-				input_report_key(input_dev, touch_keycode, 1);  // 按下
-				input_report_key(input_dev, touch_keycode, 0);  // 释放
-				bbqX0kbd_data->relY_offset = 0;
-				bbqX0kbd_data->relX_offset = 0;
-			}
-		}
-		
+		bbqX0kbd_report_trackpad_motion(bbqX0kbd_data);
 		bbqX0kbd_data->touchInt = 0;
 	} else {
 		bbqX0kbd_data->relX_offset = 0;
@@ -934,6 +948,43 @@ static int bbqX0kbd_resume_register_init(struct i2c_client *client)
 	return 0;
 }
 
+#if (BBQX0KBD_TYPE == BBQ20KBD_PMOD)
+static int bbqX0kbd_trackpad_init(struct device *dev, struct bbqX0kbd_data *bbqX0kbd_data)
+{
+	struct input_dev *trackpad_dev;
+	int returnValue;
+
+	trackpad_dev = devm_input_allocate_device(dev);
+	if (!trackpad_dev)
+		return -ENOMEM;
+
+	trackpad_dev->name = TRACKPAD_DEVICE_NAME;
+	trackpad_dev->id.bustype = BBQX0KBD_BUS_TYPE;
+	trackpad_dev->id.vendor = BBQX0KBD_VENDOR_ID;
+	trackpad_dev->id.product = BBQX0KBD_TRACKPAD_PRODUCT_ID;
+	trackpad_dev->id.version = BBQX0KBD_VERSION_ID;
+
+	input_set_capability(trackpad_dev, EV_REL, REL_X);
+	input_set_capability(trackpad_dev, EV_REL, REL_Y);
+	input_set_capability(trackpad_dev, EV_KEY, BTN_LEFT);
+	input_set_capability(trackpad_dev, EV_KEY, BTN_RIGHT);
+	input_set_capability(trackpad_dev, EV_KEY, KEY_UP);
+	input_set_capability(trackpad_dev, EV_KEY, KEY_DOWN);
+	input_set_capability(trackpad_dev, EV_KEY, KEY_LEFT);
+	input_set_capability(trackpad_dev, EV_KEY, KEY_RIGHT);
+	input_set_capability(trackpad_dev, EV_KEY, KEY_ENTER);
+
+	returnValue = input_register_device(trackpad_dev);
+	if (returnValue) {
+		BBQX0KBD_KEYBOARD_ERR("Failed to register trackpad input device, error: %d\n", returnValue);
+		return returnValue;
+	}
+
+	bbqX0kbd_data->trackpad_dev = trackpad_dev;
+	return 0;
+}
+#endif
+
 static int bbqX0kbd_probe(struct i2c_client *client, const struct i2c_device_id *id)
 {
 	struct device *dev = &client->dev;
@@ -1031,11 +1082,9 @@ static int bbqX0kbd_probe(struct i2c_client *client, const struct i2c_device_id 
 
 #if (BBQ20KBD_TRACKPAD_USE == BBQ20KBD_TRACKPAD_AS_MOUSE)
 	bbqX0kbd_data->q20_spec_switch_key_mouse = 0;
-	bbqX0kbd_data->keycode[0x05] = BTN_LEFT;
 #elif (BBQ20KBD_TRACKPAD_USE == BBQ20KBD_TRACKPAD_AS_KEYS)
 	bbqX0kbd_data->q20_spec_switch_key_mouse = 1;
-	bbqX0kbd_data->keycode[0x05] = KEY_ENTER;
-#endif	
+#endif
 
 	fwu_proc_entry = proc_create(PROC_NAME, 0777, NULL,&firmware_upgrade_proc_ops);
 
@@ -1064,9 +1113,11 @@ static int bbqX0kbd_probe(struct i2c_client *client, const struct i2c_device_id 
 	__set_bit(EV_KEY, input->evbit);
 
 	input_set_capability(input, EV_MSC, MSC_SCAN);
+
 #if (BBQX0KBD_TYPE == BBQ20KBD_PMOD)
-	input_set_capability(input, EV_REL, REL_X);
-	input_set_capability(input, EV_REL, REL_Y);
+	returnValue = bbqX0kbd_trackpad_init(dev, bbqX0kbd_data);
+	if (returnValue)
+		return returnValue;
 #endif
 
 	bbqX0kbd_data->modifier_keys_status = 0x00; // Serendipitously coincides with idle state of all keys.

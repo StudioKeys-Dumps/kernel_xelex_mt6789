@@ -48,9 +48,11 @@
 #define COMPATIBLE_NAME			"wallComputer,bbqX0kbd"
 #define PDRV_COMPATIBLE_NAME			"wallComputer,pdrv_bbqX0kbd"
 #define DEVICE_NAME				"Q25_keyboard"
+#define TRACKPAD_DEVICE_NAME			"Q25_trackpad"
 #define BBQX0KBD_BUS_TYPE		BUS_I2C
 #define BBQX0KBD_VENDOR_ID		0x0001
 #define BBQX0KBD_PRODUCT_ID		0x0001
+#define BBQX0KBD_TRACKPAD_PRODUCT_ID	0x0002
 #define BBQX0KBD_VERSION_ID		0x0001
 
 
@@ -87,8 +89,10 @@ struct bbqX0kbd_data {
 	uint8_t touchInt;
 	int8_t rel_x;
 	int8_t rel_y;
-	int8_t relX_offset;
-	int8_t relY_offset;
+	int relX_offset;
+	int relY_offset;
+	struct input_dev *trackpad_dev;
+	unsigned short trackpad_click_code;
 #endif
 	uint8_t version_number;
 	uint8_t modifier_keys_status;
