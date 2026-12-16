@@ -77,6 +77,7 @@
 enum bbqX0kbd_trackpad_mode {
 	TRACKPAD_MODE_CURSOR,
 	TRACKPAD_MODE_DPAD,
+	TRACKPAD_MODE_SCROLL,
 };
 
 struct bbqX0kbd_data {
@@ -99,6 +100,8 @@ struct bbqX0kbd_data {
 	struct input_dev *trackpad_dev;
 	unsigned short trackpad_click_code;
 	enum bbqX0kbd_trackpad_mode trackpad_mode;
+	int scroll_x;
+	int scroll_y;
 #endif
 	uint8_t version_number;
 	uint8_t modifier_keys_status;

@@ -404,7 +404,7 @@ static void bbqX0kbd_report_trackpad_click(struct bbqX0kbd_data *bbqX0kbd_data, 
 	struct input_dev *trackpad_dev = bbqX0kbd_data->trackpad_dev;
 
 	if (pressed) {
-		if (bbqX0kbd_data->trackpad_mode == TRACKPAD_MODE_DPAD)
+		if (bbqX0kbd_data->trackpad_mode != TRACKPAD_MODE_CURSOR)
 			bbqX0kbd_data->trackpad_click_code = KEY_ENTER;
 		else if (bbqX0kbd_data->modifier_keys_status & LEFT_ALT_BIT)
 			bbqX0kbd_data->trackpad_click_code = BTN_RIGHT;
@@ -422,6 +422,32 @@ static void bbqX0kbd_report_trackpad_click(struct bbqX0kbd_data *bbqX0kbd_data, 
 		bbqX0kbd_data->trackpad_click_code = 0;
 }
 
+static void bbqX0kbd_report_scroll_axis(struct input_dev *trackpad_dev, unsigned int code,
+		unsigned int hires_code, int hires, int *remainder)
+{
+	input_report_rel(trackpad_dev, hires_code, hires);
+
+	*remainder += hires;
+	if (abs(*remainder) < BBQ20KBD_TRACKPAD_HIRES_PER_DETENT)
+		return;
+
+	input_report_rel(trackpad_dev, code, *remainder / BBQ20KBD_TRACKPAD_HIRES_PER_DETENT);
+	*remainder %= BBQ20KBD_TRACKPAD_HIRES_PER_DETENT;
+}
+
+static void bbqX0kbd_report_trackpad_scroll(struct bbqX0kbd_data *bbqX0kbd_data)
+{
+	struct input_dev *trackpad_dev = bbqX0kbd_data->trackpad_dev;
+
+	bbqX0kbd_report_scroll_axis(trackpad_dev, REL_WHEEL, REL_WHEEL_HI_RES,
+			-bbqX0kbd_data->rel_y * BBQ20KBD_TRACKPAD_SCROLL_HIRES_PER_COUNT,
+			&bbqX0kbd_data->scroll_y);
+	bbqX0kbd_report_scroll_axis(trackpad_dev, REL_HWHEEL, REL_HWHEEL_HI_RES,
+			bbqX0kbd_data->rel_x * BBQ20KBD_TRACKPAD_SCROLL_HIRES_PER_COUNT,
+			&bbqX0kbd_data->scroll_x);
+	input_sync(trackpad_dev);
+}
+
 static void bbqX0kbd_report_trackpad_motion(struct bbqX0kbd_data *bbqX0kbd_data)
 {
 	struct input_dev *trackpad_dev = bbqX0kbd_data->trackpad_dev;
@@ -431,6 +457,11 @@ static void bbqX0kbd_report_trackpad_motion(struct bbqX0kbd_data *bbqX0kbd_data)
 		input_report_rel(trackpad_dev, REL_X, bbqX0kbd_data->rel_x);
 		input_report_rel(trackpad_dev, REL_Y, bbqX0kbd_data->rel_y);
 		input_sync(trackpad_dev);
+		return;
+	}
+
+	if (bbqX0kbd_data->trackpad_mode == TRACKPAD_MODE_SCROLL) {
+		bbqX0kbd_report_trackpad_scroll(bbqX0kbd_data);
 		return;
 	}
 
@@ -909,6 +940,7 @@ static int bbqX0kbd_resume_register_init(struct i2c_client *client)
 static const char * const bbqX0kbd_trackpad_mode_names[] = {
 	[TRACKPAD_MODE_CURSOR] = "cursor",
 	[TRACKPAD_MODE_DPAD] = "dpad",
+	[TRACKPAD_MODE_SCROLL] = "scroll",
 };
 
 static ssize_t trackpad_mode_show(struct device *dev, struct device_attribute *attr, char *buf)
@@ -958,6 +990,10 @@ static int bbqX0kbd_trackpad_init(struct device *dev, struct bbqX0kbd_data *bbqX
 
 	input_set_capability(trackpad_dev, EV_REL, REL_X);
 	input_set_capability(trackpad_dev, EV_REL, REL_Y);
+	input_set_capability(trackpad_dev, EV_REL, REL_WHEEL);
+	input_set_capability(trackpad_dev, EV_REL, REL_HWHEEL);
+	input_set_capability(trackpad_dev, EV_REL, REL_WHEEL_HI_RES);
+	input_set_capability(trackpad_dev, EV_REL, REL_HWHEEL_HI_RES);
 	input_set_capability(trackpad_dev, EV_KEY, BTN_LEFT);
 	input_set_capability(trackpad_dev, EV_KEY, BTN_RIGHT);
 	input_set_capability(trackpad_dev, EV_KEY, KEY_UP);
