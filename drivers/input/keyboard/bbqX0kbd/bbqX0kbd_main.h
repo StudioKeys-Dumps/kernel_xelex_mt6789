@@ -74,6 +74,11 @@
 #define BBQX0KBD_MAXIMUM_WORK_RATE	1000
 #endif
 
+enum bbqX0kbd_trackpad_mode {
+	TRACKPAD_MODE_CURSOR,
+	TRACKPAD_MODE_DPAD,
+};
+
 struct bbqX0kbd_data {
 #if (BBQX0KBD_INT == BBQX0KBD_USE_INT)
 	struct work_struct work_struct;
@@ -93,6 +98,7 @@ struct bbqX0kbd_data {
 	int relY_offset;
 	struct input_dev *trackpad_dev;
 	unsigned short trackpad_click_code;
+	enum bbqX0kbd_trackpad_mode trackpad_mode;
 #endif
 	uint8_t version_number;
 	uint8_t modifier_keys_status;
@@ -116,8 +122,6 @@ struct bbqX0kbd_data {
 	
 	bool suspended;
 	
-	//turn off/on mouse or key
-	uint8_t q20_spec_switch_key_mouse;
 	//keyboard poweroff/poweron
 	uint8_t q20_spec_power_flag;
 };
@@ -126,8 +130,6 @@ struct bbqX0kbd_data *g_bbqX0kbd_data;
 
 #define PROC_NAME	"firmware_upgrade"
 static struct proc_dir_entry *fwu_proc_entry;
-#define Q20_SWITCH_KEY_MOUSE_PROC_NAME	"q20_switch_key_mouse"
-static struct proc_dir_entry * q20_switch_key_mouse_proc_entry;
 #define Q20_SPEC_POWER_FLAG_PROC_NAME	"q20_spec_power_flag"
 static struct proc_dir_entry * q20_spec_power_flag_proc_entry;
 

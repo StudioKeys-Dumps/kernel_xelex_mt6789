@@ -18,19 +18,9 @@ static int  bbqX0kbd_disp_notifier_callback(struct notifier_block *self, unsigne
 /* use disp_notifier */
 #endif
 
-static int q20_switch_key_mouse_debug_read(struct seq_file *m, void *v);
-static ssize_t q20_switch_key_mouse_debug_write(struct file *filp, const char  *buff, size_t len, loff_t *data);
-static int hodafone_q20_switch_key_mouse_open(struct inode *inode, struct file *file);
 static int q20_spec_power_flag_debug_read(struct seq_file *m, void *v);
 static ssize_t q20_spec_power_flag_debug_write(struct file *filp, const char  *buff, size_t len, loff_t *data);
 static int hodafone_q20_spec_power_flag_open(struct inode *inode, struct file *file);
-
-static const struct proc_ops q20_switch_key_mouse_proc_ops = {
-	.proc_open  = hodafone_q20_switch_key_mouse_open,
-	.proc_read  = seq_read,
-    .proc_write = q20_switch_key_mouse_debug_write,
-    .proc_release = single_release,
-};
 
 static const struct proc_ops q20_spec_power_flag_proc_ops = {
 	.proc_open  = hodafone_q20_spec_power_flag_open,
@@ -39,39 +29,6 @@ static const struct proc_ops q20_spec_power_flag_proc_ops = {
     .proc_release = single_release,
 };
 
-
-static int hodafone_q20_switch_key_mouse_open(struct inode *inode, struct file *file)
-{
-	return single_open(file, q20_switch_key_mouse_debug_read, NULL);
-};
-
-static int q20_switch_key_mouse_debug_read(struct seq_file *m, void *v)
-{
-	if (g_bbqX0kbd_data) {
-		seq_printf(m, "%d\n", g_bbqX0kbd_data->q20_spec_switch_key_mouse);
-	}
-	return 0;
-}
-
-static ssize_t q20_switch_key_mouse_debug_write(struct file *filp, const char  *buff, size_t len, loff_t *data)
-{
-	unsigned char writebuf[50];	
-	if (copy_from_user(&writebuf, buff, len)) {
-		return -EFAULT;
-	}
-	
-	if (g_bbqX0kbd_data == NULL) {
-		return -EFAULT;
-	}
-
-    BBQX0KBD_KEYBOARD_LOG("HodafoneLog q20_switch_key_mouse_debug_write writebuf=%s",writebuf);
-   	if(writebuf[0] == '0'){
-		g_bbqX0kbd_data->q20_spec_switch_key_mouse = 0;
-	}else if(writebuf[0] == '1'){
-		g_bbqX0kbd_data->q20_spec_switch_key_mouse = 1;
-	} 
-	return len;
-}
 
 static int hodafone_q20_spec_power_flag_open(struct inode *inode, struct file *file)
 {
@@ -376,7 +333,7 @@ static void bbqX0kbd_work_handler(struct work_struct *work_struct)
 					else if (bbqX0kbd_data->modifier_keys_status & RIGHT_ALT_BIT)
 						keycode = bbqX0kbd_get_altgr_keycode(keycode);
 #if (BBQX0KBD_TYPE == BBQ20KBD_PMOD)
-					else if (bbqX0kbd_data->modifier_keys_status & LEFT_ALT_BIT && fifoData[1] == 0x05 && (bbqX0kbd_data->q20_spec_switch_key_mouse == 0))
+					else if (bbqX0kbd_data->modifier_keys_status & LEFT_ALT_BIT && fifoData[1] == BBQ20KBD_TRACKPAD_CLICK_SCANCODE && bbqX0kbd_data->trackpad_mode == TRACKPAD_MODE_CURSOR)
 						keycode = BTN_RIGHT;
 #endif
 					if (bbqX0kbd_data->modifier_keys_status & RIGHT_ALT_BIT && fifoData[0] == KEY_PRESSED_STATE)
@@ -414,7 +371,7 @@ static void bbqX0kbd_work_handler(struct work_struct *work_struct)
 #if (DEBUG_LEVEL & DEBUG_LEVEL_LD)
 		BBQX0KBD_KEYBOARD_LOG("%s X Reg: %d Y Reg: %d.\n", __func__, (int8_t)registerX, (int8_t)registerY);
 #endif
-		if (bbqX0kbd_data->q20_spec_switch_key_mouse == 0)
+		if (bbqX0kbd_data->trackpad_mode == TRACKPAD_MODE_CURSOR)
 		{
 			input_report_rel(bbqX0kbd_data->input_dev, REL_X, (int8_t)registerX);
 			input_report_rel(bbqX0kbd_data->input_dev, REL_Y, (int8_t)registerY);
@@ -447,7 +404,7 @@ static void bbqX0kbd_report_trackpad_click(struct bbqX0kbd_data *bbqX0kbd_data, 
 	struct input_dev *trackpad_dev = bbqX0kbd_data->trackpad_dev;
 
 	if (pressed) {
-		if (bbqX0kbd_data->q20_spec_switch_key_mouse == 1)
+		if (bbqX0kbd_data->trackpad_mode == TRACKPAD_MODE_DPAD)
 			bbqX0kbd_data->trackpad_click_code = KEY_ENTER;
 		else if (bbqX0kbd_data->modifier_keys_status & LEFT_ALT_BIT)
 			bbqX0kbd_data->trackpad_click_code = BTN_RIGHT;
@@ -470,7 +427,7 @@ static void bbqX0kbd_report_trackpad_motion(struct bbqX0kbd_data *bbqX0kbd_data)
 	struct input_dev *trackpad_dev = bbqX0kbd_data->trackpad_dev;
 	unsigned short touch_keycode = 0;
 
-	if (bbqX0kbd_data->q20_spec_switch_key_mouse == 0) {
+	if (bbqX0kbd_data->trackpad_mode == TRACKPAD_MODE_CURSOR) {
 		input_report_rel(trackpad_dev, REL_X, bbqX0kbd_data->rel_x);
 		input_report_rel(trackpad_dev, REL_Y, bbqX0kbd_data->rel_y);
 		input_sync(trackpad_dev);
@@ -652,7 +609,7 @@ static irqreturn_t bbqX0kbd_irq_handler(int irq, void *dev_id)
 		bbqX0kbd_read_fifo(bbqX0kbd_data);
 		schedule_work(&bbqX0kbd_data->work_struct);
 #if (BBQX0KBD_TYPE == BBQ20KBD_PMOD)
-		if(bbqX0kbd_data->q20_spec_switch_key_mouse == 1) {
+		if (bbqX0kbd_data->trackpad_mode == TRACKPAD_MODE_DPAD) {
 			return IRQ_HANDLED;
 		}
 #endif
@@ -949,6 +906,41 @@ static int bbqX0kbd_resume_register_init(struct i2c_client *client)
 }
 
 #if (BBQX0KBD_TYPE == BBQ20KBD_PMOD)
+static const char * const bbqX0kbd_trackpad_mode_names[] = {
+	[TRACKPAD_MODE_CURSOR] = "cursor",
+	[TRACKPAD_MODE_DPAD] = "dpad",
+};
+
+static ssize_t trackpad_mode_show(struct device *dev, struct device_attribute *attr, char *buf)
+{
+	struct bbqX0kbd_data *bbqX0kbd_data = dev_get_drvdata(dev);
+
+	return sysfs_emit(buf, "%s\n", bbqX0kbd_trackpad_mode_names[READ_ONCE(bbqX0kbd_data->trackpad_mode)]);
+}
+
+static ssize_t trackpad_mode_store(struct device *dev, struct device_attribute *attr, const char *buf, size_t count)
+{
+	struct bbqX0kbd_data *bbqX0kbd_data = dev_get_drvdata(dev);
+	int mode;
+
+	mode = sysfs_match_string(bbqX0kbd_trackpad_mode_names, buf);
+	if (mode < 0)
+		return mode;
+
+	WRITE_ONCE(bbqX0kbd_data->trackpad_mode, mode);
+	return count;
+}
+static DEVICE_ATTR_RW(trackpad_mode);
+
+static struct attribute *bbqX0kbd_trackpad_attrs[] = {
+	&dev_attr_trackpad_mode.attr,
+	NULL
+};
+
+static const struct attribute_group bbqX0kbd_trackpad_attr_group = {
+	.attrs = bbqX0kbd_trackpad_attrs,
+};
+
 static int bbqX0kbd_trackpad_init(struct device *dev, struct bbqX0kbd_data *bbqX0kbd_data)
 {
 	struct input_dev *trackpad_dev;
@@ -981,7 +973,8 @@ static int bbqX0kbd_trackpad_init(struct device *dev, struct bbqX0kbd_data *bbqX
 	}
 
 	bbqX0kbd_data->trackpad_dev = trackpad_dev;
-	return 0;
+
+	return devm_device_add_group(dev, &bbqX0kbd_trackpad_attr_group);
 }
 #endif
 
@@ -1080,10 +1073,8 @@ static int bbqX0kbd_probe(struct i2c_client *client, const struct i2c_device_id 
 		bbqX0kbd_data->work_rate_ms = BBQX0KBD_POLL_PERIOD;
 #endif
 
-#if (BBQ20KBD_TRACKPAD_USE == BBQ20KBD_TRACKPAD_AS_MOUSE)
-	bbqX0kbd_data->q20_spec_switch_key_mouse = 0;
-#elif (BBQ20KBD_TRACKPAD_USE == BBQ20KBD_TRACKPAD_AS_KEYS)
-	bbqX0kbd_data->q20_spec_switch_key_mouse = 1;
+#if (BBQX0KBD_TYPE == BBQ20KBD_PMOD)
+	bbqX0kbd_data->trackpad_mode = TRACKPAD_MODE_DPAD;
 #endif
 
 	fwu_proc_entry = proc_create(PROC_NAME, 0777, NULL,&firmware_upgrade_proc_ops);
@@ -1165,16 +1156,6 @@ static int bbqX0kbd_probe(struct i2c_client *client, const struct i2c_device_id 
 		BBQX0KBD_KEYBOARD_LOG("Failed to register disp notifier client:%d");
 #endif
 
-	q20_switch_key_mouse_proc_entry = proc_create(Q20_SWITCH_KEY_MOUSE_PROC_NAME, 0777, NULL, &q20_switch_key_mouse_proc_ops);
-    if (NULL == q20_switch_key_mouse_proc_entry) 
-    {
-        BBQX0KBD_KEYBOARD_LOG("proc_create q20_switch_key_mouse_proc_entry error:\n");
-    }
-    else
-    {
-        BBQX0KBD_KEYBOARD_LOG("proc_create q20_switch_key_mouse_proc_entry    Succesfull*****\n");
-    }
-    
     q20_spec_power_flag_proc_entry = proc_create(Q20_SPEC_POWER_FLAG_PROC_NAME, 0777, NULL, &q20_spec_power_flag_proc_ops);
     if (NULL == q20_spec_power_flag_proc_entry) 
     {
