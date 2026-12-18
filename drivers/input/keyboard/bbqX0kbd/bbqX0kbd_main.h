@@ -13,6 +13,7 @@
 #include <linux/input.h>
 #include <linux/interrupt.h>
 #include <linux/module.h>
+#include <linux/mutex.h>
 #include <linux/of.h>
 #include <linux/of_gpio.h>
 #include <linux/gpio.h>
@@ -49,10 +50,12 @@
 #define PDRV_COMPATIBLE_NAME			"wallComputer,pdrv_bbqX0kbd"
 #define DEVICE_NAME				"Q25_keyboard"
 #define TRACKPAD_DEVICE_NAME			"Q25_trackpad"
+#define MOUSE_DEVICE_NAME			"Q25_trackpad_mouse"
 #define BBQX0KBD_BUS_TYPE		BUS_I2C
 #define BBQX0KBD_VENDOR_ID		0x0001
 #define BBQX0KBD_PRODUCT_ID		0x0001
 #define BBQX0KBD_TRACKPAD_PRODUCT_ID	0x0002
+#define BBQX0KBD_MOUSE_PRODUCT_ID	0x0003
 #define BBQX0KBD_VERSION_ID		0x0001
 
 
@@ -98,6 +101,8 @@ struct bbqX0kbd_data {
 	int relX_offset;
 	int relY_offset;
 	struct input_dev *trackpad_dev;
+	struct input_dev *mouse_dev;
+	struct mutex mouse_lock;
 	unsigned short trackpad_click_code;
 	enum bbqX0kbd_trackpad_mode trackpad_mode;
 	int scroll_x;
